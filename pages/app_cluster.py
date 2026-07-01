@@ -1,18 +1,23 @@
 import logging
 
-import numpy as np
+import sys
+import os
 import streamlit as st
-from plotly import graph_objs as go
-import plotly.express as px
-import re
+
+# Pfad zum Hauptverzeichnis (eine Ebene höher als 'pages') zum Pfad hinzufügen
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 try:
     from funktionen_streamlit import run_pca_dbscan_analysis, run_feature_engineering_k_mean_analysis, run_feature_engineering_som_analysis
-except ImportError:
-    st.error(
-        "Fehler: Die Datei 'funktionen_streamlit.py' konnte nicht gefunden werden. Stelle sicher, dass sie im selben Verzeichnis wie 'app_cluster.py' liegt."
-    )
+except ImportError as e:
+    st.error(f"Fehler: Konnte 'funktionen_streamlit' nicht importieren. Prüfe den Pfad. Details: {e}")
     st.stop()
+
+# Jetzt kannst du deine restlichen Importe machen
+import numpy as np
+from plotly import graph_objs as go
+import plotly.express as px
+import re
 
 LOG_FILE = "log.txt"
 logging.basicConfig(

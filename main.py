@@ -1,4 +1,4 @@
-from Funktionen import funktionen
+from funktionen import funktionen
 
 
 Pfad = r"H:\Meine Ablage\Uni\Bachelorarbeit\Code Dateien\.mat_Dateien\P22\BLG_Rand--Spec.Data 1.mat"
