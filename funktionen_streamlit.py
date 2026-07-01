@@ -1055,6 +1055,9 @@ def run_feature_engineering_som_analysis(file_bytes):
                     global_max_intensity = current_max
         plot_ylim = global_max_intensity * 1.1
 
+        from export_utils import sammle_cluster_fuer_training
+        sammle_cluster_fuer_training(mean_spectra_graphen, neue_labels_map)
+
         return {
             "success": True,
             "cluster_map": final_cluster_map_2d,
