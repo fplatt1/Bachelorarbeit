@@ -348,6 +348,7 @@ def identifiziere_cluster(
     mean_spectra_silizium,
     gefundene_cluster_ids,
     substrat_label=None,
+    diagnostics=None,
 ):
     logger.info(
         "Starte finale, hierarchische Identifizierung (inkl. PMMA/Strain/Doping-Check)..."
@@ -382,6 +383,19 @@ def identifiziere_cluster(
     cluster_identitaeten = {}
 
     for i, spectrum_graphen in enumerate(mean_spectra_graphen):
+        details = {
+            "som_node": int(gefundene_cluster_ids[i]),
+            "pmma_ratio": None,
+            "g_peak_prominence": None,
+            "fwhm_2d": None,
+            "pos_g": None,
+            "pos_2d": None,
+            "fit_2d_success": False,
+            "fit_2d_error": "",
+        }
+        if diagnostics is not None:
+            diagnostics[f"Cluster {i}"] = details
+
         if substrat_label is not None and gefundene_cluster_ids[i] == substrat_label:
             cluster_identitaeten[f"Cluster {i}"] = "Substrat"
             continue
@@ -413,6 +427,7 @@ def identifiziere_cluster(
         )
 
         pmma_ratio = (pmma_ch_intensity + pmma_co_intensity) / g_region_intensity
+        details["pmma_ratio"] = float(pmma_ratio)
         logger.info(
             f"  Cluster {gefundene_cluster_ids[i]}: PMMA/G-Verhältnis = {pmma_ratio:.2f}"
         )
@@ -444,6 +459,7 @@ def identifiziere_cluster(
         )
         lokale_baseline = (baseline_links_mean + baseline_rechts_mean) / 2
         g_peak_prominenz = g_peak_intensity_max - lokale_baseline
+        details["g_peak_prominence"] = float(g_peak_prominenz)
 
         if g_peak_prominenz < G_PEAK_PROMINENZ_SCHWELLE:
             cluster_identitaeten[f"Cluster {i}"] = "Substrat"
@@ -459,6 +475,7 @@ def identifiziere_cluster(
                 p0_g = [np.max(y_g) - np.min(y_g), x_g[np.argmax(y_g)], 15, np.min(y_g)]
                 params_g, _ = curve_fit(lorentzian, x_g, y_g, p0=p0_g)
                 pos_g = params_g[1]
+                details["pos_g"] = float(pos_g)
             except RuntimeError:
                 logger.info(
                     f"  WARNUNG: G-Peak-Fit für Cluster-Index {i} fehlgeschlagen."
@@ -492,6 +509,7 @@ def identifiziere_cluster(
         if not fit_2d_erfolgreich:
             if not mask_2d.any():
                 fit_2d_fehler = "keine Messpunkte im 2D-Peak-Fenster"
+            details["fit_2d_error"] = fit_2d_fehler or "ungültiges Fit-Ergebnis"
             logger.warning(
                 "2D-Peak-Fit für Cluster-Index %s fehlgeschlagen (%s); "
                 "Cluster wird als Unbekannt markiert.",
@@ -500,6 +518,15 @@ def identifiziere_cluster(
             )
             cluster_identitaeten[f"Cluster {i}"] = "Unbekannt"
             continue
+
+        details.update(
+            {
+                "fwhm_2d": float(fwhm_2d),
+                "pos_g": float(pos_g),
+                "pos_2d": float(pos_2d),
+                "fit_2d_success": True,
+            }
+        )
 
         logger.info(
             f"  -> Cluster {gefundene_cluster_ids[i]}: FWHM(2D)={fwhm_2d:.2f} cm-1, Pos(G)={pos_g:.2f} cm-1, Pos(2D)={pos_2d:.2f} cm-1"
@@ -583,8 +610,9 @@ def identifiziere_cluster(
             schicht_label + qualitaet_label + strain_doping_label
         )
 
-    logger.info("Identifizierung abgeschlossen:", cluster_identitaeten)
+    logger.info("Identifizierung abgeschlossen: %s", cluster_identitaeten)
     return cluster_identitaeten
+
 
 def DBSCAN_Clustering(eps, min_samples, valid_mask_1d, scaled_scores, h, w):
     logger.info(
@@ -1045,6 +1073,8 @@ def run_feature_engineering_som_analysis(file_bytes):
         
         mean_spectra_graphen = []
         mean_spectra_silizium = []
+        median_spectra_graphen = []
+        median_spectra_silizium = []
         gefundene_cluster_ids = []
         spectral_envelopes = []
 
@@ -1055,8 +1085,23 @@ def run_feature_engineering_som_analysis(file_bytes):
                 cluster_spectra = np.asarray(
                     karte_graphen.spectral_data[cluster_mask_2d], dtype=float
                 )
+                cluster_silicon_spectra = np.asarray(
+                    karte_silizium.spectral_data[cluster_mask_2d], dtype=float
+                )
                 mean_spectra_graphen.append(karte_graphen[cluster_mask_2d].mean)
                 mean_spectra_silizium.append(karte_silizium[cluster_mask_2d].mean)
+                median_spectra_graphen.append(
+                    rp.Spectrum(
+                        np.median(cluster_spectra, axis=0),
+                        np.asarray(karte_graphen.spectral_axis),
+                    )
+                )
+                median_spectra_silizium.append(
+                    rp.Spectrum(
+                        np.median(cluster_silicon_spectra, axis=0),
+                        np.asarray(karte_silizium.spectral_axis),
+                    )
+                )
                 gefundene_cluster_ids.append(int(label))
                 spectral_envelopes.append(
                     {
@@ -1068,11 +1113,77 @@ def run_feature_engineering_som_analysis(file_bytes):
                     }
                 )
         
-        neue_labels_map = identifiziere_cluster(mean_spectra_graphen,
-                                           mean_spectra_silizium, 
-                                           gefundene_cluster_ids, 
-                                           substrat_label=SUBSTRAT_LABEL)
-        
+        mean_diagnostics = {}
+        neue_labels_map = identifiziere_cluster(
+            mean_spectra_graphen,
+            mean_spectra_silizium,
+            gefundene_cluster_ids,
+            substrat_label=SUBSTRAT_LABEL,
+            diagnostics=mean_diagnostics,
+        )
+        median_diagnostics = {}
+        median_labels_map = identifiziere_cluster(
+            median_spectra_graphen,
+            median_spectra_silizium,
+            gefundene_cluster_ids,
+            substrat_label=SUBSTRAT_LABEL,
+            diagnostics=median_diagnostics,
+        )
+
+        node_diagnostics = []
+        node_spectral_comparisons = []
+        for cluster_index, node_id in enumerate(gefundene_cluster_ids):
+            if node_id == SUBSTRAT_LABEL:
+                continue
+
+            mean_label = neue_labels_map.get(f"Cluster {cluster_index}", "Unbekannt")
+            median_label = median_labels_map.get(
+                f"Cluster {cluster_index}", "Unbekannt"
+            )
+            mean_fwhm = mean_diagnostics[f"Cluster {cluster_index}"]["fwhm_2d"]
+            median_fwhm = median_diagnostics[f"Cluster {cluster_index}"]["fwhm_2d"]
+            mean_fwhm = (
+                float(mean_fwhm)
+                if mean_fwhm is not None and np.isfinite(mean_fwhm)
+                else None
+            )
+            median_fwhm = (
+                float(median_fwhm)
+                if median_fwhm is not None and np.isfinite(median_fwhm)
+                else None
+            )
+            node_diagnostics.append(
+                {
+                    "SOM-Knoten": int(node_id),
+                    "Pixel": spectral_envelopes[cluster_index]["n_spectra"],
+                    "Label Mittelwert": mean_label,
+                    "Label Median": median_label,
+                    "Label geändert": mean_label != median_label,
+                    "FWHM 2D Mittelwert (cm⁻¹)": mean_fwhm,
+                    "FWHM 2D Median (cm⁻¹)": median_fwhm,
+                    "Δ FWHM Median−Mittelwert (cm⁻¹)": (
+                        median_fwhm - mean_fwhm
+                        if mean_fwhm is not None and median_fwhm is not None
+                        else None
+                    ),
+                }
+            )
+            envelope = spectral_envelopes[cluster_index]
+            node_spectral_comparisons.append(
+                {
+                    "SOM-Knoten": int(node_id),
+                    "spectral_axis": np.asarray(karte_graphen.spectral_axis),
+                    "mean": np.asarray(
+                        mean_spectra_graphen[cluster_index].spectral_data
+                    ),
+                    "median": np.asarray(
+                        median_spectra_graphen[cluster_index].spectral_data
+                    ),
+                    "q10": envelope["q10"],
+                    "q90": envelope["q90"],
+                }
+            )
+
         finale_plot_labels = [f"Neuron {original_id}: {neue_labels_map.get(f'Cluster {i}', 'Unbekannt')}"
                               for i, original_id in enumerate(gefundene_cluster_ids)]
         
@@ -1090,9 +1201,6 @@ def run_feature_engineering_som_analysis(file_bytes):
                 )
         plot_ylim = global_max_intensity * 1.1
 
-        from export_utils import sammle_cluster_fuer_training
-        sammle_cluster_fuer_training(mean_spectra_graphen, neue_labels_map)
-
         return {
             "success": True,
             "cluster_map": final_cluster_map_2d,
@@ -1103,7 +1211,9 @@ def run_feature_engineering_som_analysis(file_bytes):
             "y_limit": plot_ylim,
             "map_title": f"Finale Cluster-Karte (SOM {map_height}x{map_width})",
             "feature_maps": feature_maps_2d,
-            "feature_names": feature_names
+            "feature_names": feature_names,
+            "node_diagnostics": node_diagnostics,
+            "node_spectral_comparisons": node_spectral_comparisons,
         }
 
     except Exception as e:

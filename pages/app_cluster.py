@@ -269,6 +269,66 @@ def plot_mean_spectra(
     )
     return fig
 
+
+def plot_som_node_2d_comparison(node_spectra):
+    axis = np.asarray(node_spectra["spectral_axis"])
+    peak_mask = (axis >= 2600) & (axis <= 2800)
+    peak_axis = axis[peak_mask]
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=peak_axis,
+            y=np.asarray(node_spectra["q10"])[peak_mask],
+            mode="lines",
+            line=dict(width=0),
+            showlegend=False,
+            hoverinfo="skip",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=peak_axis,
+            y=np.asarray(node_spectra["q90"])[peak_mask],
+            mode="lines",
+            line=dict(width=0),
+            fill="tonexty",
+            fillcolor="rgba(100, 100, 100, 0.22)",
+            name="10.–90. Perzentilband",
+            hovertemplate=(
+                "Raman Shift: %{x:.1f} cm⁻¹<br>Oberes Perzentil: "
+                "%{y:.4g}<extra></extra>"
+            ),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=peak_axis,
+            y=np.asarray(node_spectra["mean"])[peak_mask],
+            mode="lines",
+            name="Mittelwert",
+            line=dict(width=2, dash="dash", color="#d62728"),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=peak_axis,
+            y=np.asarray(node_spectra["median"])[peak_mask],
+            mode="lines",
+            name="Median",
+            line=dict(width=2, color="#1f77b4"),
+        )
+    )
+    fig.update_layout(
+        title=f"SOM-Knoten {node_spectra['SOM-Knoten']}: 2D-Peak",
+        xaxis_title="Raman Shift (cm⁻¹)",
+        yaxis_title="Intensität (a.u.)",
+        xaxis_range=[2600, 2800],
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        margin=dict(l=60, r=30, t=70, b=50),
+    )
+    return fig
+
+
 # --- Streamlit App ---
 
 st.set_page_config(layout="wide")
@@ -401,6 +461,50 @@ if results and results["success"]:
             )
     else:
         st.warning("Keine Spektren verfügbar.")
+
+    # Mittelwert und Median pro SOM-Knoten nach demselben Regelwerk vergleichen.
+    node_diagnostics = results.get("node_diagnostics")
+    node_spectral_comparisons = results.get("node_spectral_comparisons")
+    if node_diagnostics and node_spectral_comparisons:
+        st.subheader("SOM-Knoten: Mittelwert vs. Median")
+        st.caption(
+            "Das unveränderte Entscheidungsbaum-Regelwerk wird separat auf das "
+            "mittlere und das mediane Spektrum jedes Knotens angewendet. Die "
+            "FWHM-Werte stammen jeweils aus dem 2D-Peak-Fit dieser beiden "
+            "Repräsentationen. Das graue Band zeigt die punktweisen 10.–90. "
+            "Perzentile der Einzelspektren im 2D-Bereich; es ist kein "
+            "Konfidenzintervall der FWHM. Bei PMMA-/Substratlabels wird der "
+            "2D-Fit gemäß dem bestehenden Entscheidungsablauf nicht ausgeführt."
+        )
+        formatted_diagnostics = []
+        for row in node_diagnostics:
+            formatted_row = dict(row)
+            for column in (
+                "FWHM 2D Mittelwert (cm⁻¹)",
+                "FWHM 2D Median (cm⁻¹)",
+                "Δ FWHM Median−Mittelwert (cm⁻¹)",
+            ):
+                value = formatted_row[column]
+                formatted_row[column] = (
+                    f"{value:+.2f}" if column.startswith("Δ") and value is not None
+                    else f"{value:.2f}" if value is not None
+                    else "Fit nicht verfügbar"
+                )
+            formatted_diagnostics.append(formatted_row)
+        st.dataframe(formatted_diagnostics, use_container_width=True, hide_index=True)
+
+        spectra_by_node = {
+            item["SOM-Knoten"]: item for item in node_spectral_comparisons
+        }
+        selected_node = st.selectbox(
+            "SOM-Knoten für den vergrößerten 2D-Peak-Vergleich",
+            options=list(spectra_by_node),
+            key="som_2d_diagnostic_node",
+        )
+        st.plotly_chart(
+            plot_som_node_2d_comparison(spectra_by_node[selected_node]),
+            use_container_width=True,
+        )
 
 # Fehlerbehandlung: Greift nur, wenn results["success"] False ist oder results leer ist
 elif results and not results.get("success", False):
