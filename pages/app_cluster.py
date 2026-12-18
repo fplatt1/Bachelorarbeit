@@ -114,7 +114,9 @@ def plot_cluster_map(cluster_map, unique_labels):
     return fig
 
 
-def plot_mean_spectra(mean_spectra, plot_labels, y_limit, unique_labels_order):
+def plot_mean_spectra(
+    mean_spectra, plot_labels, y_limit, unique_labels_order, spectral_envelopes=None
+):
     fig = go.Figure()
 
     # 1. Exakt gleiche Farb-Generierung wie in der Heatmap
@@ -128,8 +130,10 @@ def plot_mean_spectra(mean_spectra, plot_labels, y_limit, unique_labels_order):
     # Mapping erstellen: Label ID -> Viridis Farbe
     # Wir mappen hier Strings auf Farben, z.B. -1 -> Farbe, 0 -> Farbe
     label_to_color = {label: color for label, color in zip(sorted_labels, current_colors)}
+    envelope_traces = []
+    data_traces = []
 
-    for spectrum, label_text in zip(mean_spectra, plot_labels):
+    for i, (spectrum, label_text) in enumerate(zip(mean_spectra, plot_labels)):
         # ID aus dem Label-Text parsen
         # Wir suchen jetzt nach "Cluster" ODER "Neuron"
         try:
@@ -149,16 +153,77 @@ def plot_mean_spectra(mean_spectra, plot_labels, y_limit, unique_labels_order):
         except (AttributeError, ValueError):
             line_color = "black" 
 
-        padded_label = label_text + "      " 
-        
-        fig.add_trace(
-            go.Scatter(
-                x=spectrum.spectral_axis,
-                y=spectrum.spectral_data,
-                name=padded_label,
-                line=dict(width=3, color=line_color) 
-            )
+        envelope = (
+            spectral_envelopes[i]
+            if spectral_envelopes is not None and i < len(spectral_envelopes)
+            else None
         )
+        if envelope is not None:
+            x_values = envelope["spectral_axis"]
+            lower = envelope["q10"]
+            upper = envelope["q90"]
+            legend_label = f"Neuron {found_id} (n={envelope['n_spectra']})"
+            legend_group = f"som-node-{found_id}"
+
+            # Plot all bands before the lines so later bands do not cover them.
+            envelope_traces.append(
+                go.Scatter(
+                    x=np.concatenate([x_values, x_values[::-1]]),
+                    y=np.concatenate([lower, upper[::-1]]),
+                    fill="toself",
+                    fillcolor=line_color.replace("rgb", "rgba").replace(")", ", 0.18)"),
+                    line=dict(width=0),
+                    hoverinfo="skip",
+                    showlegend=False,
+                    legendgroup=legend_group,
+                    name=f"{legend_label} 10.–90. Perzentil",
+                )
+            )
+
+            data_traces.append(
+                go.Scatter(
+                    x=spectrum.spectral_axis,
+                    y=spectrum.spectral_data,
+                    name=f"{legend_label} Mittelwert",
+                    line=dict(width=2, color=line_color, dash="dash"),
+                    legendgroup=legend_group,
+                    showlegend=False,
+                    hovertemplate=(
+                        f"{label_text}<br>Mittelwert<br>Raman Shift: "
+                        "%{x:.1f} cm⁻¹<br>Intensität: %{y:.4g}<extra></extra>"
+                    ),
+                )
+            )
+            data_traces.append(
+                go.Scatter(
+                    x=x_values,
+                    y=envelope["median"],
+                    name=legend_label,
+                    line=dict(width=3, color=line_color),
+                    legendgroup=legend_group,
+                    showlegend=True,
+                    hovertemplate=(
+                        f"{label_text}<br>Median<br>Raman Shift: "
+                        "%{x:.1f} cm⁻¹<br>Intensität: %{y:.4g}<extra></extra>"
+                    ),
+                )
+            )
+        else:
+            x_values = spectrum.spectral_axis
+            y_values = spectrum.spectral_data
+            padded_label = label_text + "      "
+
+            data_traces.append(
+                go.Scatter(
+                    x=x_values,
+                    y=y_values,
+                    name=padded_label,
+                    line=dict(width=3, color=line_color),
+                )
+            )
+
+    for trace in envelope_traces + data_traces:
+        fig.add_trace(trace)
     
     # Layout (unverändert)
     fig.update_layout(
@@ -173,17 +238,34 @@ def plot_mean_spectra(mean_spectra, plot_labels, y_limit, unique_labels_order):
             title_font=dict(size=20),
             tickfont=dict(size=16)
         ),
-        legend=dict(
-            font=dict(size=20),
-            orientation="h",
-            yanchor="top",
-            y=-0.3,
-            xanchor="center",
-            x=0.5,
+        legend=(
+            dict(
+                title="SOM-Knoten",
+                font=dict(size=13),
+                orientation="v",
+                yanchor="top",
+                y=1,
+                xanchor="left",
+                x=1.02,
+                groupclick="togglegroup",
+            )
+            if spectral_envelopes is not None
+            else dict(
+                font=dict(size=20),
+                orientation="h",
+                yanchor="top",
+                y=-0.3,
+                xanchor="center",
+                x=0.5,
+            )
         ),
-        margin=dict(l=60, r=20, t=40, b=360),
-        width=1000,
-        height=700
+        margin=(
+            dict(l=60, r=260, t=40, b=80)
+            if spectral_envelopes is not None
+            else dict(l=60, r=20, t=40, b=360)
+        ),
+        width=1300 if spectral_envelopes is not None else 1000,
+        height=750 if spectral_envelopes is not None else 700,
     )
     return fig
 
@@ -295,13 +377,28 @@ if results and results["success"]:
     else:
         st.warning("Keine Cluster-Karte verfügbar.")
 
-    # 3. Mittlere Spektren (Wird immer angezeigt, wenn success=True)
-    st.subheader("Mittlere Spektren")
+    # 3. SOM shows robust medians; other methods retain their mean spectra.
+    if results.get("spectral_envelopes") is not None:
+        st.subheader("Median-Spektren mit 10.–90.-Perzentilband")
+    else:
+        st.subheader("Mittlere Spektren")
     if results.get("mean_spectra") is not None:
         fig_spectra = plot_mean_spectra(
-            results["mean_spectra"], results["plot_labels"], results["y_limit"], results["unique_labels"]
+            results["mean_spectra"],
+            results["plot_labels"],
+            results["y_limit"],
+            results["unique_labels"],
+            results.get("spectral_envelopes"),
         )
         st.plotly_chart(fig_spectra)
+        if results.get("spectral_envelopes") is not None:
+            st.caption(
+                "Farbe = SOM-Knoten; durchgezogen = Median, gestrichelt = "
+                "Mittelwert, Schattierung = 10.–90.-Perzentilband. Ein Klick "
+                "auf einen Legendeneintrag blendet den gesamten Knoten ein oder "
+                "aus. Beim Darüberfahren werden Label und Kurventyp angezeigt. "
+                "Das Band zeigt Streuung, nicht die Richtigkeit des Labels."
+            )
     else:
         st.warning("Keine Spektren verfügbar.")
 

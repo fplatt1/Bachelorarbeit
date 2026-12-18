@@ -1029,14 +1029,27 @@ def run_feature_engineering_som_analysis(file_bytes):
         mean_spectra_graphen = []
         mean_spectra_silizium = []
         gefundene_cluster_ids = []
+        spectral_envelopes = []
 
         for label in unique_final_labels:
             cluster_mask_1d = (final_cluster_map_1d == label)
             cluster_mask_2d = cluster_mask_1d.reshape((h, w))
             if np.any(cluster_mask_2d):
+                cluster_spectra = np.asarray(
+                    karte_graphen.spectral_data[cluster_mask_2d], dtype=float
+                )
                 mean_spectra_graphen.append(karte_graphen[cluster_mask_2d].mean)
                 mean_spectra_silizium.append(karte_silizium[cluster_mask_2d].mean)
                 gefundene_cluster_ids.append(int(label))
+                spectral_envelopes.append(
+                    {
+                        "spectral_axis": np.asarray(karte_graphen.spectral_axis),
+                        "median": np.median(cluster_spectra, axis=0),
+                        "q10": np.quantile(cluster_spectra, 0.10, axis=0),
+                        "q90": np.quantile(cluster_spectra, 0.90, axis=0),
+                        "n_spectra": int(cluster_spectra.shape[0]),
+                    }
+                )
         
         neue_labels_map = identifiziere_cluster(mean_spectra_graphen,
                                            mean_spectra_silizium, 
@@ -1053,6 +1066,11 @@ def run_feature_engineering_som_analysis(file_bytes):
                 current_max = np.max(spectrum.spectral_data)
                 if current_max > global_max_intensity: 
                     global_max_intensity = current_max
+        for envelope in spectral_envelopes:
+            if envelope["q90"].size > 0:
+                global_max_intensity = max(
+                    global_max_intensity, float(np.max(envelope["q90"]))
+                )
         plot_ylim = global_max_intensity * 1.1
 
         from export_utils import sammle_cluster_fuer_training
@@ -1063,6 +1081,7 @@ def run_feature_engineering_som_analysis(file_bytes):
             "cluster_map": final_cluster_map_2d,
             "unique_labels": unique_final_labels,
             "mean_spectra": mean_spectra_graphen,
+            "spectral_envelopes": spectral_envelopes,
             "plot_labels": finale_plot_labels,
             "y_limit": plot_ylim,
             "map_title": f"Finale Cluster-Karte (SOM {map_height}x{map_width})",

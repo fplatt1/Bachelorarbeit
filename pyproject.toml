@@ -3,7 +3,7 @@ name = "bachelorarbeit"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.13,<3.14"
 dependencies = [
   "kneed>=0.8.5",
   "matplotlib>=3.10.7",
