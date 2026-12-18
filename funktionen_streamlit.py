@@ -373,7 +373,7 @@ def identifiziere_cluster(
 
     G_PEAK_REF = 1580
     TWOD_PEAK_REF = 2700
-    SHIFT_THRESHOLD = 10
+    SHIFT_THRESHOLD = 5
 
     PMMA_CH_FENSTER = (2800, 3100)
     PMMA_CO_FENSTER = (1720, 1750)
@@ -464,8 +464,10 @@ def identifiziere_cluster(
                     f"  WARNUNG: G-Peak-Fit für Cluster-Index {i} fehlgeschlagen."
                 )
 
-        fwhm_2d = 999
+        fwhm_2d = np.nan
         pos_2d = TWOD_PEAK_REF
+        fit_2d_erfolgreich = False
+        fit_2d_fehler = ""
         x_peak, y_peak = spectrum_graphen.spectral_axis, spectrum_graphen.spectral_data
         mask_2d = (x_peak >= TWOD_PEAK_FENSTER[0]) & (x_peak <= TWOD_PEAK_FENSTER[1])
         if mask_2d.any():
@@ -478,12 +480,27 @@ def identifiziere_cluster(
                     np.min(y_2d),
                 ]
                 params_2d, _ = curve_fit(lorentzian, x_2d, y_2d, p0=p0_2d)
-                pos_2d = params_2d[1]
-                fwhm_2d = 2 * abs(params_2d[2])
-            except RuntimeError:
-                logger.info(
-                    f"  WARNUNG: 2D-Peak-Fit für Cluster-Index {i} fehlgeschlagen."
-                )
+                if np.all(np.isfinite(params_2d)):
+                    pos_2d = params_2d[1]
+                    fwhm_2d = 2 * abs(params_2d[2])
+                    fit_2d_erfolgreich = np.isfinite(pos_2d) and np.isfinite(fwhm_2d)
+                else:
+                    fit_2d_fehler = "Fit lieferte nicht-endliche Parameter"
+            except (RuntimeError, ValueError, TypeError, np.linalg.LinAlgError) as exc:
+                fit_2d_fehler = str(exc)
+
+        if not fit_2d_erfolgreich:
+            if not mask_2d.any():
+                fit_2d_fehler = "keine Messpunkte im 2D-Peak-Fenster"
+            logger.warning(
+                "2D-Peak-Fit für Cluster-Index %s fehlgeschlagen (%s); "
+                "Cluster wird als Unbekannt markiert.",
+                i,
+                fit_2d_fehler or "ungültiges Fit-Ergebnis",
+            )
+            cluster_identitaeten[f"Cluster {i}"] = "Unbekannt"
+            continue
+
         logger.info(
             f"  -> Cluster {gefundene_cluster_ids[i]}: FWHM(2D)={fwhm_2d:.2f} cm-1, Pos(G)={pos_g:.2f} cm-1, Pos(2D)={pos_2d:.2f} cm-1"
         )
@@ -552,14 +569,14 @@ def identifiziere_cluster(
         else:
             shift_ratio = 0
 
-        if delta_pos_g > SHIFT_THRESHOLD or delta_pos_2d > SHIFT_THRESHOLD:
+        if delta_pos_g > SHIFT_THRESHOLD and delta_pos_2d > SHIFT_THRESHOLD:
             if shift_ratio > 2.0:
                 strain_doping_label = ", kompressiv verspannt"
             else:
                 strain_doping_label = ", p-dotiert"
-        elif delta_pos_g < -SHIFT_THRESHOLD or delta_pos_2d < -SHIFT_THRESHOLD:
+        elif delta_pos_g < -SHIFT_THRESHOLD and delta_pos_2d < -SHIFT_THRESHOLD:
             strain_doping_label = ", tensil verspannt"
-        elif delta_pos_g > SHIFT_THRESHOLD or delta_pos_2d < -SHIFT_THRESHOLD:
+        elif delta_pos_g > SHIFT_THRESHOLD and delta_pos_2d < -SHIFT_THRESHOLD:
             strain_doping_label = ", n-dotiert"
 
         cluster_identitaeten[f"Cluster {i}"] = (
@@ -999,8 +1016,8 @@ def run_feature_engineering_som_analysis(file_bytes):
         # EINSTELLUNGEN:
         # Ein 3x3 Gitter ergibt 9 mögliche Cluster (Neuronen).
         # Benachbarte Nummern sind sich physikalisch ähnlich!
-        map_height = 3 # m
-        map_width = 3  # n
+        map_height = 6 # m
+        map_width = 6  # n
         
         # Initialisiere SOM
         # dim: Anzahl der Dimensionen im Inputraum (hier: optimale PCs)

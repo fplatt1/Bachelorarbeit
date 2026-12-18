@@ -279,22 +279,21 @@ def identifiziere_cluster(mean_spectra_graphen, mean_spectra_silizium, gefundene
     G_BASELINE_FENSTER_LINKS = (1450, 1550)
     G_BASELINE_FENSTER_RECHTS = (1620, 1720)
     G_PEAK_PROMINENZ_SCHWELLE = 0.01
-    FWHM_GRENZE_SLG = 38.0
+    FWHM_GRENZE_SLG = 39
     FWHM_GRENZE_BLG = 50
-    I2D_IG_GRENZE_SLG = 1.5
-    I2D_IG_GRENZE_BLG = 0.8
+    I2D_IG_GRENZE_SLG = 1.3
     ID_IG_GRENZE_NIEDRIG = 0.3
     ID_IG_GRENZE_HOCH = 1.0
     
     # Referenzwerte für Strain/Doping
-    G_PEAK_REF = 1582
-    TWOD_PEAK_REF = 2680
-    SHIFT_THRESHOLD = 4
+    G_PEAK_REF = 1580
+    TWOD_PEAK_REF = 2700
+    SHIFT_THRESHOLD = 5
 
     # Fenster und Schwellenwert für PMMA-Erkennung
     PMMA_CH_FENSTER = (2800, 3100)
     PMMA_CO_FENSTER = (1720, 1750)
-    PMMA_SCHWELLE = 3.0  # Heuristik: Wenn PMMA-Signale 3x stärker sind als G-Region, ist es PMMA
+    PMMA_SCHWELLE = 2.0
 
     cluster_identitaeten = {}
 
@@ -350,8 +349,10 @@ def identifiziere_cluster(mean_spectra_graphen, mean_spectra_silizium, gefundene
                 print(f"  WARNUNG: G-Peak-Fit für Cluster-Index {i} fehlgeschlagen.")
 
         # 2D-Peak-Analyse (FWHM und Position)
-        fwhm_2d = 999
+        fwhm_2d = np.nan
         pos_2d = TWOD_PEAK_REF
+        fit_2d_erfolgreich = False
+        fit_2d_fehler = ""
         x_peak, y_peak = spectrum_graphen.spectral_axis, spectrum_graphen.spectral_data
         mask_2d = (x_peak >= TWOD_PEAK_FENSTER[0]) & (x_peak <= TWOD_PEAK_FENSTER[1])
         if mask_2d.any():
@@ -359,10 +360,26 @@ def identifiziere_cluster(mean_spectra_graphen, mean_spectra_silizium, gefundene
             try:
                 p0_2d = [np.max(y_2d) - np.min(y_2d), x_2d[np.argmax(y_2d)], 20, np.min(y_2d)]
                 params_2d, _ = curve_fit(lorentzian, x_2d, y_2d, p0=p0_2d)
-                pos_2d = params_2d[1]
-                fwhm_2d = 2 * abs(params_2d[2])
-            except RuntimeError:
-                print(f"  WARNUNG: 2D-Peak-Fit für Cluster-Index {i} fehlgeschlagen.")
+                if np.all(np.isfinite(params_2d)):
+                    pos_2d = params_2d[1]
+                    fwhm_2d = 2 * abs(params_2d[2])
+                    fit_2d_erfolgreich = np.isfinite(pos_2d) and np.isfinite(fwhm_2d)
+                else:
+                    fit_2d_fehler = "Fit lieferte nicht-endliche Parameter"
+            except (RuntimeError, ValueError, TypeError, np.linalg.LinAlgError) as exc:
+                fit_2d_fehler = str(exc)
+
+        if not fit_2d_erfolgreich:
+            if not mask_2d.any():
+                fit_2d_fehler = "keine Messpunkte im 2D-Peak-Fenster"
+            print(
+                f"WARNUNG: 2D-Peak-Fit für Cluster-Index {i} fehlgeschlagen "
+                f"({fit_2d_fehler or 'ungültiges Fit-Ergebnis'}); "
+                "Cluster wird als Unbekannt markiert."
+            )
+            cluster_identitaeten[f"Cluster {i}"] = "Unbekannt"
+            continue
+
         print(f"  -> Cluster {gefundene_cluster_ids[i]}: FWHM(2D)={fwhm_2d:.2f} cm-1, Pos(G)={pos_g:.2f} cm-1, Pos(2D)={pos_2d:.2f} cm-1")
 
         # Berechnung der Verhältnisse
@@ -374,11 +391,8 @@ def identifiziere_cluster(mean_spectra_graphen, mean_spectra_silizium, gefundene
 
         # Hierarchisches Regelwerk für Schichtdicke
         schicht_label = ""
-        if fwhm_2d < FWHM_GRENZE_SLG:
-            if i2d_ig_ratio > I2D_IG_GRENZE_SLG:
-                schicht_label = "Monolage Graphen"
-            else:
-                schicht_label = "Dotiertes SLG"
+        if fwhm_2d < FWHM_GRENZE_SLG and i2d_ig_ratio > I2D_IG_GRENZE_SLG:
+            schicht_label = "Monolage Graphen"
         elif fwhm_2d < FWHM_GRENZE_BLG:
             schicht_label = "Zweischichtiges Graphen"
         else:
