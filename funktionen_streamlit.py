@@ -4,6 +4,7 @@ import tempfile
 
 import numpy as np
 import ramanspy as rp
+from scipy.io import loadmat
 from kneed import KneeLocator
 from scipy.optimize import curve_fit
 from sklearn.cluster import DBSCAN, KMeans
@@ -95,8 +96,38 @@ def lorentzian(x, amplitude, center, width, offset):
 
 def Laden_Vorverarbeitung(Dateipfad):
     logger.info("Starte Vorverarbeitung...")
-    # Lädt die Raman-Karte vom temporären Dateipfad
-    raman_image = rp.load.witec(Dateipfad, laser_excitation=488.047)  # type: ignore
+    # Unterstütze sowohl den klassischen WITec-Export als auch MAT-Dateien mit
+    # direkten `spectra`-/`raman_shift`-Feldern. Die Spektralverarbeitung unten
+    # bleibt für beide Formate identisch.
+    direct_mat = {}
+    try:
+        direct_mat = loadmat(
+            Dateipfad,
+            variable_names=["spectra", "raman_shift"],
+            squeeze_me=True,
+        )
+    except (NotImplementedError, ValueError, OSError):
+        # Zum Beispiel ältere/andere MAT-Formate weiterhin dem WITec-Loader
+        # überlassen.
+        direct_mat = {}
+
+    if "spectra" in direct_mat and "raman_shift" in direct_mat:
+        spectra = np.asarray(direct_mat["spectra"])
+        spectral_axis = np.asarray(direct_mat["raman_shift"], dtype=np.float64).reshape(-1)
+        if spectra.ndim != 3 or spectra.shape[-1] != spectral_axis.size:
+            raise ValueError(
+                "Direkte MAT-Felder `spectra` und `raman_shift` haben "
+                "inkonsistente Dimensionen."
+            )
+        raman_image = rp.SpectralImage(spectra.astype(np.float64), spectral_axis)
+        logger.info(
+            "Direktes MAT-Format geladen: %s Pixel, %s Spektralpunkte.",
+            spectra.shape[:2],
+            spectra.shape[-1],
+        )
+    else:
+        raman_image = rp.load.witec(Dateipfad, laser_excitation=488.047)  # type: ignore
+
     pipeline = rp.preprocessing.Pipeline(
         [
             rp.preprocessing.despike.WhitakerHayes(),
