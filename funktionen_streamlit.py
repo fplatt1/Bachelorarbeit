@@ -388,6 +388,8 @@ def identifiziere_cluster(
             "pmma_ratio": None,
             "g_peak_prominence": None,
             "fwhm_2d": None,
+            "i2d_ig_ratio": None,
+            "id_ig_ratio": None,
             "pos_g": None,
             "pos_2d": None,
             "fit_2d_success": False,
@@ -528,10 +530,6 @@ def identifiziere_cluster(
             }
         )
 
-        logger.info(
-            f"  -> Cluster {gefundene_cluster_ids[i]}: FWHM(2D)={fwhm_2d:.2f} cm-1, Pos(G)={pos_g:.2f} cm-1, Pos(2D)={pos_2d:.2f} cm-1"
-        )
-
         twod_peak_intensity = (
             spectrum_graphen.spectral_data[mask_2d].max() if mask_2d.any() else 0
         )
@@ -550,6 +548,19 @@ def identifiziere_cluster(
         )
         id_ig_ratio = (
             d_peak_intensity / g_peak_intensity_max if g_peak_intensity_max > 0 else 0
+        )
+        details["i2d_ig_ratio"] = float(i2d_ig_ratio)
+        details["id_ig_ratio"] = float(id_ig_ratio)
+
+        logger.info(
+            "  -> Cluster %s: FWHM(2D)=%.2f cm-1, Pos(G)=%.2f cm-1, "
+            "Pos(2D)=%.2f cm-1, I2D/IG=%.3f, ID/IG=%.3f",
+            gefundene_cluster_ids[i],
+            fwhm_2d,
+            pos_g,
+            pos_2d,
+            i2d_ig_ratio,
+            id_ig_ratio,
         )
 
         schicht_label = ""
@@ -1132,6 +1143,15 @@ def run_feature_engineering_som_analysis(file_bytes):
 
         node_diagnostics = []
         node_spectral_comparisons = []
+
+        def finite_diagnostic_value(details, key):
+            value = details.get(key)
+            return (
+                float(value)
+                if value is not None and np.isfinite(value)
+                else None
+            )
+
         for cluster_index, node_id in enumerate(gefundene_cluster_ids):
             if node_id == SUBSTRAT_LABEL:
                 continue
@@ -1140,18 +1160,10 @@ def run_feature_engineering_som_analysis(file_bytes):
             median_label = median_labels_map.get(
                 f"Cluster {cluster_index}", "Unbekannt"
             )
-            mean_fwhm = mean_diagnostics[f"Cluster {cluster_index}"]["fwhm_2d"]
-            median_fwhm = median_diagnostics[f"Cluster {cluster_index}"]["fwhm_2d"]
-            mean_fwhm = (
-                float(mean_fwhm)
-                if mean_fwhm is not None and np.isfinite(mean_fwhm)
-                else None
-            )
-            median_fwhm = (
-                float(median_fwhm)
-                if median_fwhm is not None and np.isfinite(median_fwhm)
-                else None
-            )
+            mean_details = mean_diagnostics[f"Cluster {cluster_index}"]
+            median_details = median_diagnostics[f"Cluster {cluster_index}"]
+            mean_fwhm = finite_diagnostic_value(mean_details, "fwhm_2d")
+            median_fwhm = finite_diagnostic_value(median_details, "fwhm_2d")
             node_diagnostics.append(
                 {
                     "SOM-Knoten": int(node_id),
@@ -1165,6 +1177,18 @@ def run_feature_engineering_som_analysis(file_bytes):
                         median_fwhm - mean_fwhm
                         if mean_fwhm is not None and median_fwhm is not None
                         else None
+                    ),
+                    "I₂D/I_G Mittelwert": finite_diagnostic_value(
+                        mean_details, "i2d_ig_ratio"
+                    ),
+                    "I₂D/I_G Median": finite_diagnostic_value(
+                        median_details, "i2d_ig_ratio"
+                    ),
+                    "I_D/I_G Mittelwert": finite_diagnostic_value(
+                        mean_details, "id_ig_ratio"
+                    ),
+                    "I_D/I_G Median": finite_diagnostic_value(
+                        median_details, "id_ig_ratio"
                     ),
                 }
             )

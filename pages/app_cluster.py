@@ -474,7 +474,12 @@ if results and results["success"]:
             "Repräsentationen. Das graue Band zeigt die punktweisen 10.–90. "
             "Perzentile der Einzelspektren im 2D-Bereich; es ist kein "
             "Konfidenzintervall der FWHM. Bei PMMA-/Substratlabels wird der "
-            "2D-Fit gemäß dem bestehenden Entscheidungsablauf nicht ausgeführt."
+            "2D-Fit sowie I₂D/I_G und I_D/I_G gemäß dem bestehenden "
+            "Entscheidungsablauf nicht berechnet. Für Monolage verlangt das "
+            "Regelwerk FWHM(2D) < 39 cm⁻¹ und I₂D/I_G > 1,3; I_D/I_G bestimmt "
+            "das Qualitätslabel (ab 0,3 defekt, ab 1,0 stark defekt). Die "
+            "Verhältnisse werden in der Tabelle gerundet angezeigt; die "
+            "Klassifikation verwendet ungerundete Werte."
         )
         formatted_diagnostics = []
         for row in node_diagnostics:
@@ -489,6 +494,16 @@ if results and results["success"]:
                     f"{value:+.2f}" if column.startswith("Δ") and value is not None
                     else f"{value:.2f}" if value is not None
                     else "Fit nicht verfügbar"
+                )
+            for column in (
+                "I₂D/I_G Mittelwert",
+                "I₂D/I_G Median",
+                "I_D/I_G Mittelwert",
+                "I_D/I_G Median",
+            ):
+                value = formatted_row[column]
+                formatted_row[column] = (
+                    f"{value:.3f}" if value is not None else "nicht berechnet"
                 )
             formatted_diagnostics.append(formatted_row)
         st.dataframe(formatted_diagnostics, use_container_width=True, hide_index=True)
