@@ -1,4 +1,5 @@
 import logging
+import hashlib
 
 import sys
 import os
@@ -9,6 +10,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 try:
     from funktionen_streamlit import run_pca_dbscan_analysis, run_feature_engineering_k_mean_analysis, run_feature_engineering_som_analysis
+    from export_utils import cnn_export_npz_bytes
 except ImportError as e:
     st.error(f"Fehler: Konnte 'funktionen_streamlit' nicht importieren. Prüfe den Pfad. Details: {e}")
     st.stop()
@@ -384,6 +386,69 @@ with st.expander("Analyse-Log anzeigen (Terminal-Ausgabe)"):
 # --- HAUPT-ERGEBNIS LOGIK ---
 if results and results["success"]:
     st.success("Analyse erfolgreich abgeschlossen!")
+
+    if analysis_method == "SOM" and results.get("cnn_export_data") is not None:
+        st.subheader("Pseudogelabelte Spektren für das CNN")
+        st.caption(
+            "Der Export enthält die vorverarbeiteten Einzelspektren der von der "
+            "bestehenden Graphen-Filterung erkannten Graphen-Pixel. `y` ist das "
+            "Pseudolabel aus dem SOM-Knotenmittelwert; Mittelwert- und "
+            "Medianlabel sowie Unsicherheitsflags bleiben zusätzlich erhalten. "
+            "Es werden keine Spektren wegen eines Flags entfernt."
+        )
+
+        default_sample_id = os.path.splitext(os.path.basename(uploaded_file.name))[0]
+        source_digest = hashlib.sha256(file_bytes).hexdigest()
+        sample_id = st.text_input(
+            "Proben-ID (wird mit jedem Spektrum gespeichert)",
+            value=default_sample_id,
+            key=f"cnn_sample_id_{source_digest[:12]}",
+        ).strip()
+        export_context = (source_digest, sample_id)
+        if st.session_state.get("cnn_export_context") != export_context:
+            st.session_state.pop("cnn_export_archive", None)
+            st.session_state["cnn_export_context"] = export_context
+
+        export_data = results["cnn_export_data"]
+        spectrum_count = int(export_data["X"].shape[0])
+        uncertain_count = int(np.count_nonzero(export_data["is_uncertain"]))
+        formatted_spectrum_count = f"{spectrum_count:,}".replace(",", ".")
+        formatted_uncertain_count = f"{uncertain_count:,}".replace(",", ".")
+        st.caption(
+            f"{formatted_spectrum_count} Spektren; davon "
+            f"{formatted_uncertain_count} mit "
+            "`is_uncertain=True`. `is_uncertain_layer_label` markiert eine "
+            "Abweichung der Lagenkategorie; Änderungen nur bei Qualität/Dotierung "
+            "sind über `is_uncertain_full_label` erkennbar."
+        )
+
+        if not sample_id:
+            st.warning("Bitte eine nichtleere Proben-ID angeben.")
+        elif st.button("CNN-Exportdatei erstellen", key="create_cnn_export"):
+            with st.spinner("Komprimiere Spektren und Pseudolabels als NPZ …"):
+                export_arrays = dict(export_data)
+                export_arrays["sample_id"] = np.full(
+                    spectrum_count, sample_id, dtype=f"<U{len(sample_id)}"
+                )
+                source_file = uploaded_file.name
+                export_arrays["source_file"] = np.full(
+                    spectrum_count, source_file, dtype=f"<U{len(source_file)}"
+                )
+                st.session_state["cnn_export_archive"] = cnn_export_npz_bytes(
+                    export_arrays
+                )
+
+        archive = st.session_state.get("cnn_export_archive")
+        if archive is not None:
+            safe_sample_id = re.sub(r"[^A-Za-z0-9._-]+", "_", sample_id).strip("._")
+            safe_sample_id = safe_sample_id or "probe"
+            st.download_button(
+                "NPZ-Datei herunterladen",
+                data=archive,
+                file_name=f"{safe_sample_id}_cnn_pseudolabels.npz",
+                mime="application/octet-stream",
+                key="download_cnn_export",
+            )
 
     # 1. Feature-Maps
     if results.get("feature_names") and results.get("feature_maps") is not None:

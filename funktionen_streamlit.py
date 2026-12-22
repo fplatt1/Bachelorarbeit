@@ -1210,7 +1210,113 @@ def run_feature_engineering_som_analysis(file_bytes):
 
         finale_plot_labels = [f"Neuron {original_id}: {neue_labels_map.get(f'Cluster {i}', 'Unbekannt')}"
                               for i, original_id in enumerate(gefundene_cluster_ids)]
-        
+
+        # Per-Spektrum-Export: Die Mittelwertklassifikation bleibt das
+        # kanonische Pseudolabel. Das Medianlabel wird als separate
+        # Sensitivitätsdiagnose und Quelle der Unsicherheitsflags mitgegeben.
+        mean_label_by_node = {
+            int(node_id): neue_labels_map.get(f"Cluster {i}", "Unbekannt")
+            for i, node_id in enumerate(gefundene_cluster_ids)
+        }
+        median_label_by_node = {
+            int(node_id): median_labels_map.get(f"Cluster {i}", "Unbekannt")
+            for i, node_id in enumerate(gefundene_cluster_ids)
+        }
+        export_node_ids = np.asarray(graphen_cluster_labels, dtype=np.int32)
+        export_mean_labels = np.asarray(
+            [mean_label_by_node[int(node_id)] for node_id in export_node_ids],
+            dtype=str,
+        )
+        export_median_labels = np.asarray(
+            [median_label_by_node[int(node_id)] for node_id in export_node_ids],
+            dtype=str,
+        )
+
+        def layer_category(label):
+            if label.startswith("Monolage Graphen"):
+                return "Monolage"
+            if label.startswith("Zweischichtiges Graphen"):
+                return "Zweischichtig"
+            if label == "Unbekannt":
+                return "Unbekannt"
+            return "Sonstige"
+
+        uncertain_full_label = export_mean_labels != export_median_labels
+        uncertain_layer_label = np.asarray(
+            [
+                layer_category(mean_label) != layer_category(median_label)
+                for mean_label, median_label in zip(
+                    export_mean_labels, export_median_labels
+                )
+            ],
+            dtype=bool,
+        )
+        unknown_label = (export_mean_labels == "Unbekannt") | (
+            export_median_labels == "Unbekannt"
+        )
+        is_uncertain = uncertain_full_label | unknown_label
+
+        graphen_pixel_indices = np.flatnonzero(graphen_mask_1d)
+        if len(graphen_pixel_indices) != len(export_node_ids):
+            raise ValueError(
+                "SOM-Zuordnungen und Graphen-Spektren haben unterschiedliche Längen."
+            )
+        export_rows, export_columns = np.unravel_index(
+            graphen_pixel_indices, (h, w)
+        )
+        node_diagnostics_by_id = {
+            int(row["SOM-Knoten"]): row for row in node_diagnostics
+        }
+
+        def node_metric(metric_name):
+            return np.asarray(
+                [
+                    node_diagnostics_by_id.get(int(node_id), {}).get(
+                        metric_name
+                    )
+                    if node_diagnostics_by_id.get(int(node_id), {}).get(
+                        metric_name
+                    )
+                    is not None
+                    else np.nan
+                    for node_id in export_node_ids
+                ],
+                dtype=np.float32,
+            )
+
+        cnn_export_data = {
+            "X": np.asarray(graphen_spektren_daten, dtype=np.float32),
+            # y ist für einfache Trainingsskripte das Mittelwert-Pseudolabel.
+            "y": export_mean_labels,
+            "y_mean": export_mean_labels,
+            "y_median": export_median_labels,
+            "wavenumbers": np.asarray(karte_graphen.spectral_axis, dtype=np.float32),
+            "som_node_id": export_node_ids,
+            "pixel_index": graphen_pixel_indices.astype(np.int32),
+            "pixel_row": np.asarray(export_rows, dtype=np.int32),
+            "pixel_column": np.asarray(export_columns, dtype=np.int32),
+            "is_uncertain": is_uncertain,
+            "is_uncertain_full_label": uncertain_full_label,
+            "is_uncertain_layer_label": uncertain_layer_label,
+            "has_unknown_label": unknown_label,
+            "node_pixel_count": node_metric("Pixel"),
+            "fwhm_2d_mean_cm1": node_metric("FWHM 2D Mittelwert (cm⁻¹)"),
+            "fwhm_2d_median_cm1": node_metric("FWHM 2D Median (cm⁻¹)"),
+            "i2d_ig_mean": node_metric("I₂D/I_G Mittelwert"),
+            "i2d_ig_median": node_metric("I₂D/I_G Median"),
+            "id_ig_mean": node_metric("I_D/I_G Mittelwert"),
+            "id_ig_median": node_metric("I_D/I_G Median"),
+            "format_version": np.asarray("1"),
+            "label_source": np.asarray(
+                "Unveränderter Entscheidungsbaum auf SOM-Knotenmittelwert; "
+                "Medianlabel separat als Unsicherheitsdiagnose"
+            ),
+            "spectrum_processing": np.asarray(
+                "Whittaker-Hayes despike, Gaussian denoise, ASLS baseline; "
+                "crop 1200-3500 cm-1; normalization by internal Si maximum"
+            ),
+        }
+
         # Y-Limit für Plot
         global_max_intensity = 0
         for spectrum in mean_spectra_graphen:
@@ -1238,6 +1344,7 @@ def run_feature_engineering_som_analysis(file_bytes):
             "feature_names": feature_names,
             "node_diagnostics": node_diagnostics,
             "node_spectral_comparisons": node_spectral_comparisons,
+            "cnn_export_data": cnn_export_data,
         }
 
     except Exception as e:

@@ -1,21 +1,39 @@
-"""
-export_utils.py
-================
-Sammelt gelabelte Cluster-Mittelspektren über mehrere Streamlit-Durchläufe
-(mehrere .mat-Dateien) hinweg in einer einzigen .npz-Datei.
-
-Verwendung: In funktionen_streamlit.py importieren und direkt vor dem
-`return` in run_feature_engineering_som_analysis() aufrufen:
-
-    from export_utils import sammle_cluster_fuer_training
-    sammle_cluster_fuer_training(mean_spectra_graphen, neue_labels_map)
-"""
+"""CNN data export helpers plus the legacy cluster-mean dataset collector."""
 
 import os
 import numpy as np
 import logging
+from io import BytesIO
 
 logger = logging.getLogger(__name__)
+
+
+def cnn_export_npz_bytes(export_data):
+    """Serialize a per-spectrum CNN export as a compressed, pickle-free NPZ."""
+    required = {"X", "y", "wavenumbers", "som_node_id", "is_uncertain"}
+    missing = required.difference(export_data)
+    if missing:
+        raise ValueError(
+            f"CNN-Export enthält erforderliche Felder nicht: {sorted(missing)}"
+        )
+
+    spectra = np.asarray(export_data["X"])
+    labels = np.asarray(export_data["y"])
+    if spectra.ndim != 2:
+        raise ValueError(f"X muss zweidimensional sein, erhalten: {spectra.shape}")
+    if labels.shape != (spectra.shape[0],):
+        raise ValueError(
+            "Die Anzahl der Labels stimmt nicht mit der Anzahl der Spektren überein."
+        )
+    for key in ("som_node_id", "is_uncertain"):
+        if np.asarray(export_data[key]).shape != (spectra.shape[0],):
+            raise ValueError(f"{key} muss für jedes Spektrum einen Wert enthalten.")
+    if np.asarray(export_data["wavenumbers"]).shape != (spectra.shape[1],):
+        raise ValueError("Die Wellenzahlachse passt nicht zur Spektrenlänge.")
+
+    buffer = BytesIO()
+    np.savez_compressed(buffer, **export_data)
+    return buffer.getvalue()
 
 DATASET_PATH = "cnn_trainingsdaten.npz"
 
